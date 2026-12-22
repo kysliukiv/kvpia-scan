@@ -89,6 +89,7 @@ footer .pri { flex:1; }
 // drop the second shelf, so for it there is no such field.
 // Version 43: what is planned to be taken stands under the rows, by its places; a label of it goes in with the quantity of the plan.
 // Version 44: what is only in 1С has «Облік 0» too, beside the figure of 1С; the figures of the books and the fact are in big letters.
+// Version 45: «Облік КВП» in place of «Облік».
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => { const s = String(v).replace(/\s/g, '').replace(',', '.'); return /^\d+(\.\d+)?$/.test(s) ? +s : NaN; };
@@ -302,11 +303,11 @@ function got(c) {
   if (S.map && !m) hello();
   if (isInv()) { const f = $('#rows .q input'); if (f) { f.focus(); f.select(); } }
 }
-// what the books and 1С have of an item: «Облік 10 · в 1С 12 шт». An item that is only in 1С has nothing in the books
+// what the books and 1С have of an item: «Облік КВП 10 · в 1С 12 шт». An item that is only in 1С has nothing in the books
 function books(m, u) {
   if (!m) return '';
   const one = m[5] !== undefined && m[5] !== null ? 'в 1С' + (S.main ? '' : ' на загальному складі') + ' <b>' + fmt(m[5]) + '</b>' : '';
-  return '<div class="st">' + [(isInv() ? 'Облік <b>' : 'Є <b>') + fmt(m[2] || 0) + '</b>', one].filter(Boolean).join(' · ') + ' ' + esc(u) + '</div>';
+  return '<div class="st">' + [(isInv() ? 'Облік КВП <b>' : 'Є <b>') + fmt(m[2] || 0) + '</b>', one].filter(Boolean).join(' · ') + ' ' + esc(u) + '</div>';
 }
 // the shelf of a row, and the sum of the rows of one item
 function shelves(x, i, u) {
