@@ -33,6 +33,7 @@ input { font:inherit; border:1px solid #c0c7d1; border-radius:8px; padding:8px 1
 .scin input { flex:1; }
 .scin label { color:var(--muted); font-size:14px; }
 #shb input { font-weight:600; }
+#shb.need input { border-color:#b3261e; background:#fdecea; }
 #msg { margin:10px 0 0; font-weight:600; color:var(--grn); min-height:21px; }
 #msg.bad { color:var(--red); }
 .row { background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin-top:8px; overflow-wrap:anywhere; }
@@ -68,7 +69,7 @@ footer .pri { flex:1; }
 <header><b id="ttl">Сканування етикеток 1С</b><div class="small" id="lnk"></div></header>
 <main>
 <div id="work">
-<div class="scin" id="shb" hidden><label for="shelf">Полиця</label><input id="shelf" maxlength="40" autocomplete="off" list="shl" placeholder="напр. Ст.2 п.3, необов'язково"><button id="shx" aria-label="Стерти полицю">×</button><datalist id="shl"></datalist></div>
+<div class="scin" id="shb" hidden><label for="shelf" id="shc">Місце</label><input id="shelf" maxlength="40" autocomplete="off" list="shl" placeholder="напр. Стелаж 1, полиця 2, ряд 5"><button id="shx" aria-label="Стерти місце">×</button><datalist id="shl"></datalist></div>
 <div class="scv" id="scbox"><video id="scv" playsinline muted></video><i></i><span id="scst"></span><button id="sclt" hidden>Ліхтарик</button></div>
 <div id="scno" hidden></div>
 <div class="scin"><input id="code" inputmode="numeric" maxlength="13" autocomplete="off" placeholder="Код 1С від руки, 7 цифр"><button id="add">Додати</button></div>
@@ -90,6 +91,8 @@ footer .pri { flex:1; }
 // Version 43: what is planned to be taken stands under the rows, by its places; a label of it goes in with the quantity of the plan.
 // Version 44: what is only in 1С has «Облік 0» too, beside the figure of 1С; the figures of the books and the fact are in big letters.
 // Version 45: «Облік КВП» in place of «Облік».
+// Version 54: in a count of «Склад» the place is needed (plNeed): the field is red while it is empty, and the rows with no place are told of.
+// The app asks for them itself, so the list goes to it all the same.
 // Version 50: before it closes, the page brings the tab of the app forward (see toApp). With #back it is an empty frame inside the app.
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -262,10 +265,11 @@ const shKey = v => shelf(v).toLowerCase().replace(/[\s.,;]+/g, ' ').trim().repla
 const rowOf = (c, p) => S.rows.findIndex(x => x.c === c && shKey(x.p) === shKey(p));
 const key = x => x.c + '|' + shKey(x.p);
 function shelfSet(v) {
-  S.shelf = shelf(v); $('#shelf').value = S.shelf; $('#shx').hidden = !S.shelf;
+  S.shelf = shelf(v); $('#shelf').value = S.shelf; $('#shx').hidden = !S.shelf; shelfShow();
   try { if (S.shelf) localStorage.setItem(LSH, JSON.stringify({ at: Date.now(), p: S.shelf })); else localStorage.removeItem(LSH); } catch (e) { /* it lives till the page closes */ }
 }
-function shelfShow() { $('#shb').hidden = !shOn(); }
+const plNeed = () => shOn() && S.main;
+function shelfShow() { $('#shb').hidden = !shOn(); $('#shc').textContent = 'Місце' + (plNeed() ? ' *' : ''); $('#shb').classList.toggle('need', plNeed() && !S.shelf); }
 // what the plan has for a code of 1С: { q, l: its rows }, or null: nothing, or several items with this code (the app will ask which)
 function planOf(c) {
   const l = S.plan.filter(r => r[0].indexOf(c) >= 0);
@@ -294,7 +298,7 @@ function got(c) {
   if (p && !was) x.p = p;
   S.rows.unshift(x); S.on = key(x); S.onc = c; S.ed = -1;
   const name = m ? m[0] : 'Код 1С ' + c;
-  if (isInv()) say(was ? 'Уже є' + (p ? ' на «' + p + '»' : '') + ': ' + name : p ? p + ': ' + name : name);
+  if (isInv()) say(was ? 'Уже є' + (p ? ' на «' + p + '»' : '') + ': ' + name : p ? p + ': ' + name : name + (plNeed() ? '. Вкажіть місце: угорі — для всіх наступних, «+ місце» — для цієї.' : ''));
   else if (!was) { const pl = planRow(x); if (!S.map) x.nw = 1; say(pl ? 'За планом ' + fmt(pl.q) + ' ' + (m ? m[1] : '') + ': ' + name : 'Додано: ' + name); }
   else if (x.h) say(x.pl ? 'Уже є, кількість — за планом. Ще одну — кнопкою «+».' : 'Уже є, кількість введено вручну. Ще одну — кнопкою «+».');
   else { x.q = r3(num(x.q) + 1); say('Ще раз та сама, тепер ' + fmt(x.q) + ': ' + name); }
@@ -314,9 +318,9 @@ function books(m, u) {
 function shelves(x, i, u) {
   if (!shOn()) return '';
   const all = S.rows.filter(r => r.c === x.c).slice().reverse(), l = all.filter(r => r.q !== '');
-  return '<div class="sh">' + (S.ed === i ? '<input data-p="' + i + '" list="shl" maxlength="40" autocomplete="off" placeholder="полиця" value="' + esc(x.p || '') + '">' :
-    '<button data-sh="' + i + '"' + (x.p ? ' class="set"' : '') + '>' + (x.p ? 'Полиця: ' + esc(x.p) : '+ полиця') + '</button>') + '</div>' +
-    (l.length && all.length > 1 && x === all[all.length - 1] ? '<div class="small muted">' + (l.length > 1 ? 'Разом: ' : 'Уже пораховано: ') + l.map(r => esc(r.p || 'без полиці') + ': ' + fmt(num(r.q))).join(' + ') + (l.length > 1 ? ' = <b>' + fmt(l.reduce((s, r) => s + num(r.q), 0)) + '</b>' : '') + ' ' + esc(u) + '</div>' : '');
+  return '<div class="sh">' + (S.ed === i ? '<input data-p="' + i + '" list="shl" maxlength="40" autocomplete="off" placeholder="місце" value="' + esc(x.p || '') + '">' :
+    '<button data-sh="' + i + '"' + (x.p ? ' class="set"' : '') + '>' + (x.p ? 'Місце: ' + esc(x.p) : '+ місце') + '</button>') + '</div>' +
+    (l.length && all.length > 1 && x === all[all.length - 1] ? '<div class="small muted">' + (l.length > 1 ? 'Разом: ' : 'Уже пораховано: ') + l.map(r => esc(r.p || 'без місця') + ': ' + fmt(num(r.q))).join(' + ') + (l.length > 1 ? ' = <b>' + fmt(l.reduce((s, r) => s + num(r.q), 0)) + '</b>' : '') + ' ' + esc(u) + '</div>' : '');
 }
 // a row that is planned: how many, for what
 function planNote(x, u) {
@@ -355,8 +359,8 @@ function draw() {
   }), pl = planHtml();
   // the last one scanned is next to the camera, then what is still to be found
   $('#rows').innerHTML = html.slice(0, 1).join('') + pl + (pl && html.length > 1 ? '<div class="plh">Зіскановано раніше: ' + (html.length - 1) + '</div>' : '') + html.slice(1).join('');
-  const n = S.rows.length;
-  $('#done').textContent = n ? 'Готово: передати ' + n + ' поз.' : 'Готово';
+  const n = S.rows.length, nop = plNeed() ? S.rows.filter(x => !x.p && x.q !== 0).length : 0;
+  $('#done').textContent = n ? 'Готово: передати ' + n + ' поз.' + (nop ? ', без місця ' + nop : '') : 'Готово';
   $('#copy').hidden = !n || !!S.peer;
 }
 
@@ -423,7 +427,8 @@ window.addEventListener('message', e => {
     S.peer = e.origin; S.map = m.map || {}; S.w = m.w || ''; S.one = m.one || ''; S.main = m.main !== false; S.plan = Array.isArray(m.plan) ? m.plan.filter(r => Array.isArray(r) && Array.isArray(r[0])) : [];
     // scanned while there was no word from the app yet
     if (!isInv()) S.rows.forEach(x => { if (x.nw && !x.h && num(x.q) === 1) planRow(x); delete x.nw; });
-    if (m.v) { S.ver = +m.v; shelfShow(); }
+    if (m.v) S.ver = +m.v;
+    shelfShow();
     if (m.bk) S.bk = String(m.bk);
     $('#ttl').textContent = m.title || PARTS[S.part];
     $('#shl').innerHTML = (Array.isArray(m.pl) ? m.pl : []).map(p => '<option value="' + esc(p) + '">').join('');
@@ -499,7 +504,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.pl) { S.seen[b.dataset.pl] = Date.now(); got(b.dataset.pl); }
   else if (b.dataset.rm) { S.rows.splice(+b.dataset.rm, 1); S.ed = -1; save(); say('Прибрано зі списку.'); draw(); }
   else if (b.dataset.sh) { S.ed = +b.dataset.sh; draw(); const f = $('#rows [data-p]'); if (f) { f.focus(); f.select(); } }
-  else if (b.id === 'shx') { shelfSet(''); say('Полицю стерто: далі без полиці.'); }
+  else if (b.id === 'shx') { shelfSet(''); say('Місце стерто.'); }
   else if (b.id === 'add') typed();
   else if (b.id === 'done') send();
   else if (b.id === 'copy' || b.id === 'copy2') copy();
@@ -509,11 +514,11 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return; e.preventDefault(); if (e.target.id === 'code') typed(); else e.target.blur(); });
 document.addEventListener('change', e => {
-  if (e.target.id === 'shelf') { shelfSet(e.target.value); return say(S.shelf ? 'Полиця «' + S.shelf + '»: скануйте все, що на ній.' : 'Далі без полиці.'); }
+  if (e.target.id === 'shelf') { shelfSet(e.target.value); return say(S.shelf ? 'Місце «' + S.shelf + '»: скануйте все, що там.' : 'Місце не вказано.'); }
   if (e.target.dataset.p !== undefined) {
     const r = S.rows[+e.target.dataset.p], p = shelf(e.target.value), at = r ? rowOf(r.c, p) : -1;
-    if (at >= 0 && S.rows[at] !== r) say('На полиці «' + (p || 'без полиці') + '» ця позиція вже є: змініть кількість там.', true);
-    else if (r) { if (p) r.p = p; else delete r.p; S.on = key(r); save(); say(p ? 'Полиця рядка: ' + p + '.' : ''); }
+    if (at >= 0 && S.rows[at] !== r) say('На місці «' + (p || 'без назви') + '» ця позиція вже є: змініть кількість там.', true);
+    else if (r) { if (p) r.p = p; else delete r.p; S.on = key(r); save(); say(p ? 'Місце рядка: ' + p + '.' : ''); }
     S.ed = -1;
     // the cursor may be in the quantity of a row already
     return setTimeout(() => { const id = (document.activeElement || {}).id; draw(); const f = id && /^q\d/.test(id) ? $('#' + id) : null; if (f) f.focus(); });
