@@ -63,6 +63,21 @@ footer div { max-width:616px; margin:0 auto; display:flex; gap:8px; }
 footer .pri { flex:1; }
 #end { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin-top:12px; }
 #end button { margin:10px 6px 0 0; }
+/* version 75: «Що це?»: what a label is, with nothing to count or to give back */
+.info .scv { height:28vh; }
+.info #msg:empty { display:none; }
+.inn { font-size:19px; }
+.ins { margin-top:6px; font-size:17px; }
+.ins b { font-size:23px; white-space:nowrap; }
+.neg { color:var(--red); }
+.inr { display:grid; grid-template-columns:fit-content(112px) 1fr; gap:5px 12px; margin:10px 0 0; font-size:15px; }
+.inr dt { color:var(--muted); }
+.inr dd { margin:0; overflow-wrap:anywhere; }
+.inr dd.w { color:var(--org); font-weight:600; }
+.inm { margin-top:10px; font-size:14px; }
+.inm table { border-collapse:collapse; width:100%; }
+.inm td { padding:4px 8px 4px 0; vertical-align:top; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.inm td:nth-child(-n+2) { white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -95,6 +110,7 @@ footer .pri { flex:1; }
 // The app asks for them itself, so the list goes to it all the same.
 // Version 72: the labels the app prints itself for what has no code of 1С (29…, «КВП-1766»). An older app would drop them from the list, so for
 // it they are not read. al: the code on an old label → the code of the item it was joined to.
+// Version 75: the part «info»: what a label is, shown here under the camera; see «Що це?» below.
 // Version 50: before it closes, the page brings the tab of the app forward (see toApp). With #back it is an empty frame inside the app.
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -102,7 +118,7 @@ const num = v => { const s = String(v).replace(/\s/g, '').replace(',', '.'); ret
 const r3 = x => Math.round(x * 1000) / 1000;
 const fmt = x => String(r3(x)).replace('.', ',');
 const LSK = 'kvpiaScan', LSH = 'kvpiaScanShelf', GAP = 2000, BIG = 1e6;
-const PARTS = { take: 'Забрати', back: 'Повернути', ren: 'Змінити інв. номер', inv: 'Інвентаризація' };
+const PARTS = { take: 'Забрати', back: 'Повернути', ren: 'Змінити інв. номер', inv: 'Інвентаризація', info: 'Що це?' };
 const part0 = location.hash.slice(1).split('.'), BACK = location.hash === '#back' && window.parent !== window;
 // rows: [{ c: the code of 1С or «КВП-…», q: the quantity, '' — not told yet, h: 1 — typed by hand, p: the shelf }], the last one scanned first; id —
 // of this list: the app takes what it has not taken yet, so the same list may be sent twice. map: code → [name, unit, stock, what the
@@ -110,7 +126,7 @@ const part0 = location.hash.slice(1).split('.'), BACK = location.hash === '#back
 // of 1С; peer: the origin of the app; ver: its version; shelf: the one being counted; ed: the row whose shelf is being changed; plan: what is
 // to be taken: [[its codes of 1С], the code of the app, name, quantity, unit, place, «Інв. номер», what for]. A row nw: scanned before the
 // names and the plan came
-const S = { part: PARTS[part0[0]] ? part0[0] : 'take', ver: +part0[2] || 0, rows: [], id: '', map: null, w: '', one: '', main: true, peer: '', bk: '', shelf: '', ed: -1, plan: [], al: {}, seen: {}, sc: {}, stream: null, t: 0, on: '', wake: null };
+const S = { part: PARTS[part0[0]] ? part0[0] : 'take', ver: +part0[2] || 0, rows: [], id: '', map: null, w: '', one: '', main: true, peer: '', bk: '', shelf: '', ed: -1, plan: [], al: {}, inf: null, mv: {}, seen: {}, sc: {}, stream: null, t: 0, on: '', wake: null };
 
 // ---- the reader of EAN-13, as in the app
 const EAN_W = ['3211', '2221', '2122', '1411', '1132', '1231', '1114', '1312', '1213', '3112'].map(s => s.split('').map(Number));
@@ -300,6 +316,7 @@ function beep(bad) {
 }
 // a label is read or its code is typed
 function got(c) {
+  if (isInf()) return infGot(c);
   c = S.al[c] || c;
   const p = shOn() ? S.shelf : '', i = isInv() ? rowOf(c, p) : S.rows.findIndex(x => x.c === c), was = i >= 0 ? S.rows.splice(i, 1)[0] : null, x = was || { c: c, q: isInv() ? '' : 1 }, m = S.map && S.map[c];
   if (p && !was) x.p = p;
@@ -350,6 +367,7 @@ function planHtml() {
   }).join('');
 }
 function draw() {
+  if (isInf()) { $('#rows').innerHTML = infHtml(); $('#done').textContent = 'Закрити'; $('#copy').hidden = true; return; }
   const html = S.rows.map((x, i) => {
     const m = S.map && S.map[x.c], u = m ? m[1] : '', q = num(x.q), kind = m ? m[4] : 0, inApp = m && m[3] !== '' && m[3] !== undefined && m[3] !== null ? m[3] : '';
     const note = !S.map ? '' : !m ? '<div class="small warn">Такого коду в додатку немає' + (lbOwn(x.c) ? ': позицію видалили або етикетка не наша.' : ': він запитає про нього після «Готово».') + '</div>' :
@@ -369,6 +387,45 @@ function draw() {
   const n = S.rows.length, nop = plNeed() ? S.rows.filter(x => !x.p && x.q !== 0).length : 0;
   $('#done').textContent = n ? 'Готово: передати ' + n + ' поз.' + (nop ? ', без місця ' + nop : '') : 'Готово';
   $('#copy').hidden = !n || !!S.peer;
+}
+
+// ---- version 75: «Що це?» (part «info»): what stands on the label is shown under the camera, nothing is listed or sent. The app gives all the items
+// at once (S.inf: it — code → { c, n: the name, s: the line under it, off, st: [[warehouse, quantity, 1 — below 0]], r: [[label, text or its lines,
+// 1 — to be noticed]] }, c1 — code of 1С → the codes of the items, one — only in 1С → [name, quantity], day — of the report of 1С, at — when the
+// table was read). All of it is ready text, so what is told is changed in the app alone. «Рух» is asked of the app (S.mv: code → what came)
+const isInf = () => S.part === 'info';
+const infIts = c => { const i = S.inf; return lbOwn(c) ? [i.it[S.al[c] || c]].filter(Boolean) : (i.c1[c] || []).map(x => i.it[x]).filter(Boolean); };
+function infGot(c) {
+  const new1 = c !== S.on;
+  S.on = c;
+  beep(!!S.inf && !infIts(c).length);
+  $('#scbox').classList.add('hit'); setTimeout(() => $('#scbox').classList.remove('hit'), 500);
+  say('');
+  draw();
+  if (new1) window.scrollTo(0, 0);
+}
+const infRow = x => '<dt>' + esc(x[0]) + '</dt><dd' + (x[2] ? ' class="w"' : '') + '>' + (Array.isArray(x[1]) ? x[1].map(esc).join('<br>') : esc(x[1])) + '</dd>';
+const infMv = m => !m ? '' : '<div class="inm">' + (m.wait ? '<span class="muted">Читаю рух…</span>' : m.err ? '<span class="warn">' + esc(m.err) + '</span>' : !m.rows.length ? '<span class="muted">Приходів і розходів ще не було.</span>' :
+  '<table>' + m.rows.map(r => '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1]) + '</b></td><td>' + esc(r[2]) + '</td></tr>').join('') + '</table>' + (m.n > m.rows.length ? '<div class="small muted">Показано останні ' + m.rows.length + ' з ' + esc(m.n) + '.</div>' : '')) + '</div>';
+function infHtml() {
+  const c = S.on, i = S.inf;
+  if (!c) return '<div class="row muted">Наведіть камеру на етикетку складу або впишіть код: тут з\'явиться, що це, скільки є і де лежить.</div>';
+  if (!i) return '<div class="row"><b>' + esc(lbSay(c)) + '</b><div class="small muted">' + (app() ? 'Чекаю на дані з додатка…' : 'Немає зв\'язку з додатком. Закрийте цю вкладку й натисніть «Що це?» у додатку ще раз.') + '</div></div>';
+  const its = infIts(c), o = i.one[c];
+  if (!its.length && o) return '<div class="row new"><b class="inn">' + esc(o[0]) + '</b><div class="small muted">код 1С ' + esc(c) + '</div><div class="ins">В 1С на ' + esc(i.day) + ' <b>' + esc(o[1]) + '</b></div><div class="small warn">Ця річ є лише в 1С, у нашій номенклатурі її немає.</div></div>';
+  if (!its.length) return '<div class="row new">' + (lbOwn(c) ? 'Позиції ' + esc(c) + ' немає: її видалили або етикетка не наша.' : 'Коду 1С ' + esc(c) + ' немає ні в нашій номенклатурі' + (i.day ? ', ні у звіті 1С на ' + esc(i.day) : ', а звіту 1С у додатку немає') + '.') + '</div>';
+  return (lbOwn(c) && its[0].c !== c ? '<div class="small muted" style="margin-top:8px">' + esc(c) + ' об\'єднано з ' + esc(its[0].c) + '.</div>' : '') + (its.length > 1 ? '<div class="small muted" style="margin-top:8px">Цей код 1С мають позицій: ' + its.length + '.</div>' : '') +
+    its.map(x => '<div class="row on"><b class="inn">' + esc(x.n) + '</b><div class="small muted">' + esc(x.s) + '</div>' + (x.off ? '<div class="small warn">Не використовується.</div>' : '') +
+      '<div class="ins">' + x.st.map(s => esc(s[0]) + ' <b' + (s[2] ? ' class="neg"' : '') + '>' + esc(s[1]) + '</b>').join(' · ') + '</div><dl class="inr">' + x.r.map(infRow).join('') + '</dl>' + infMv(S.mv[x.c]) +
+      (S.mv[x.c] && !S.mv[x.c].err ? '' : '<button data-mv="' + esc(x.c) + '" style="margin-top:10px">Рух</button>') + '</div>').join('');
+}
+function infMvGo(c) {
+  const a = app(), m = S.mv[c] = { wait: 1 };
+  if (a && S.peer) a.postMessage({ k: 'kvpia', t: 'mv', c: c }, S.peer);
+  else { delete m.wait; m.err = 'Немає зв\'язку з додатком.'; }
+  draw();
+  // the tab of the app sleeps
+  setTimeout(() => { if (S.mv[c] === m && !m.err) { delete m.wait; m.err = 'Додаток не відповів. Закрийте цю вкладку й натисніть «Що це?» ще раз.'; draw(); } }, 20000);
 }
 
 // ---- the camera
@@ -425,6 +482,7 @@ const app = () => { try { return window.opener && !window.opener.closed ? window
 // it tells the app that the page is open; the app answers with the names («hi»). There is nothing to hide in this message
 function hello() { const a = app(); if (a) a.postMessage({ k: 'kvpia', t: 'ready', p: S.part }, S.peer || '*'); }
 function link() {
+  if (isInf()) { $('#lnk').textContent = S.inf ? 'Дані на ' + S.inf.at + (S.inf.day ? ' · звіт 1С на ' + S.inf.day : '') : app() ? 'З\'єднуюсь із додатком…' : 'Немає зв\'язку з додатком'; return; }
   $('#lnk').textContent = S.peer ? 'Зв\'язок із додатком є' + (S.one ? ' · звіт 1С на ' + S.one : '') : app() ? 'З\'єднуюсь із додатком…' : 'Немає зв\'язку з додатком: у кінці скопіюйте список і вставте його в додатку';
   $('#copy').hidden = !S.rows.length || !!S.peer;
 }
@@ -438,6 +496,7 @@ window.addEventListener('message', e => {
     S.rows.forEach(x => { const a = S.al[x.c]; if (a && rowOf(a, x.p) < 0) x.c = a; });
     if (!isInv()) S.rows.forEach(x => { if (x.nw && !x.h && num(x.q) === 1) planRow(x); delete x.nw; });
     if (m.v) S.ver = +m.v;
+    if (isInf() && m.inf) { S.inf = m.inf; S.map = Object.assign({}, m.inf.c1, m.inf.one, m.inf.it); }
     shelfShow();
     if (m.bk) S.bk = String(m.bk);
     $('#ttl').textContent = m.title || PARTS[S.part];
@@ -447,6 +506,7 @@ window.addEventListener('message', e => {
     const a = document.activeElement;
     if (!(a && a.closest && a.closest('#rows'))) draw();
   } else if (m.t === 'bk') S.bk = String(m.n || '');
+  else if (m.t === 'mv' && isInf()) { S.mv[m.c] = m.err ? { err: String(m.err) } : { rows: Array.isArray(m.rows) ? m.rows : [], n: +m.n || 0 }; draw(); }
   else if (m.t === 'got' && m.id === S.id && !$('#end').hidden) {
     clearTimeout(S.wt);
     S.rows = []; save(); S.id = '';
@@ -470,7 +530,7 @@ function end(h) { stop(); $('#work').hidden = true; $('#foot').hidden = true; $(
 const out = () => S.rows.slice().reverse().map(x => [x.c, x.q === '' ? '' : r3(num(x.q))].concat(x.p ? [x.p] : []));
 const text = () => 'KVPIA1 ' + S.part + ' ' + S.id + ' ' + out().map(x => x.slice(0, 2).join('=') + (x[2] ? '=' + x[2].replace(/%/g, '%25').replace(/\s/g, '%20') : '')).join(' ');
 function send() {
-  if (!S.rows.length) { leave(); return say('Закрийте цю вкладку й поверніться в «Заявки КВПіА».'); }
+  if (isInf() || !S.rows.length) { leave(); return say('Закрийте цю вкладку й поверніться в «Заявки КВПіА».'); }
   save();
   const a = app();
   if (!a || !S.peer) return lost('Зв\'язку з додатком немає.');
@@ -519,7 +579,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) { if (e.target.closest('#scbox') && document.activeElement) document.activeElement.blur(); return; }
   const x = S.rows[+b.dataset.i];
-  if (b.dataset.d && x) { const q = r3((num(x.q) || 0) + +b.dataset.d); if (q > 0) { x.q = q; x.h = 1; S.on = key(x); S.onc = x.c; save(); draw(); } }
+  if (b.dataset.mv) infMvGo(b.dataset.mv);
+  else if (b.dataset.d && x) { const q = r3((num(x.q) || 0) + +b.dataset.d); if (q > 0) { x.q = q; x.h = 1; S.on = key(x); S.onc = x.c; save(); draw(); } }
   else if (b.dataset.pl) { S.seen[b.dataset.pl] = Date.now(); got(b.dataset.pl); }
   else if (b.dataset.rm) { S.rows.splice(+b.dataset.rm, 1); S.ed = -1; save(); say('Прибрано зі списку.'); draw(); }
   else if (b.dataset.sh) { S.ed = +b.dataset.sh; draw(); const f = $('#rows [data-p]'); if (f) { f.focus(); f.select(); } }
@@ -564,6 +625,7 @@ document.addEventListener('focusout', e => { if (e.target.dataset && e.target.da
 try { const o = JSON.parse(localStorage.getItem(LSH) || 'null'); shelfSet(o && Date.now() - o.at < 3 * 3600e3 ? o.p : ''); } catch (e) { shelfSet(''); }
 if (BACK) window.parent.postMessage({ k: 'kvpia', t: 'back' }, '*');
 else {
+  if (isInf()) { document.body.classList.add('info'); $('#ttl').textContent = PARTS.info; document.title = PARTS.info; $('#add').textContent = 'Показати'; }
   shelfShow(); load(); draw(); link(); hello();
   const hi = setInterval(() => { if (S.peer) return clearInterval(hi); hello(); link(); }, 800);
   cam();
