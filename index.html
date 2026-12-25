@@ -66,13 +66,13 @@ footer .pri { flex:1; }
 </style>
 </head>
 <body>
-<header><b id="ttl">Сканування етикеток 1С</b><div class="small" id="lnk"></div></header>
+<header><b id="ttl">Сканування етикеток</b><div class="small" id="lnk"></div></header>
 <main>
 <div id="work">
 <div class="scin" id="shb" hidden><label for="shelf" id="shc">Місце</label><input id="shelf" maxlength="40" autocomplete="off" list="shl" placeholder="напр. Стелаж 1, полиця 2, ряд 5"><button id="shx" aria-label="Стерти місце">×</button><datalist id="shl"></datalist></div>
 <div class="scv" id="scbox"><video id="scv" playsinline muted></video><i></i><span id="scst"></span><button id="sclt" hidden>Ліхтарик</button></div>
 <div id="scno" hidden></div>
-<div class="scin"><input id="code" inputmode="numeric" maxlength="13" autocomplete="off" placeholder="Код 1С від руки, 7 цифр"><button id="add">Додати</button></div>
+<div class="scin"><input id="code" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="Код 1С (7 цифр) або № КВП"><button id="add">Додати</button></div>
 <div id="msg"></div>
 <div id="rows"></div>
 </div>
@@ -93,6 +93,8 @@ footer .pri { flex:1; }
 // Version 45: «Облік КВП» in place of «Облік».
 // Version 54: in a count of «Склад» the place is needed (plNeed): the field is red while it is empty, and the rows with no place are told of.
 // The app asks for them itself, so the list goes to it all the same.
+// Version 72: the labels the app prints itself for what has no code of 1С (29…, «КВП-1766»). An older app would drop them from the list, so for
+// it they are not read. al: the code on an old label → the code of the item it was joined to.
 // Version 50: before it closes, the page brings the tab of the app forward (see toApp). With #back it is an empty frame inside the app.
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -102,20 +104,24 @@ const fmt = x => String(r3(x)).replace('.', ',');
 const LSK = 'kvpiaScan', LSH = 'kvpiaScanShelf', GAP = 2000, BIG = 1e6;
 const PARTS = { take: 'Забрати', back: 'Повернути', ren: 'Змінити інв. номер', inv: 'Інвентаризація' };
 const part0 = location.hash.slice(1).split('.'), BACK = location.hash === '#back' && window.parent !== window;
-// rows: [{ c: the code of 1С, q: the quantity, '' — not told yet, h: 1 — typed by hand, p: the shelf }], the last one scanned first; id —
+// rows: [{ c: the code of 1С or «КВП-…», q: the quantity, '' — not told yet, h: 1 — typed by hand, p: the shelf }], the last one scanned first; id —
 // of this list: the app takes what it has not taken yet, so the same list may be sent twice. map: code → [name, unit, stock, what the
 // app has in its list, 1 — several items / 2 — only in 1С, what 1С has or null, when it was counted lately]; one: the day of the report
 // of 1С; peer: the origin of the app; ver: its version; shelf: the one being counted; ed: the row whose shelf is being changed; plan: what is
 // to be taken: [[its codes of 1С], the code of the app, name, quantity, unit, place, «Інв. номер», what for]. A row nw: scanned before the
 // names and the plan came
-const S = { part: PARTS[part0[0]] ? part0[0] : 'take', ver: +part0[2] || 0, rows: [], id: '', map: null, w: '', one: '', main: true, peer: '', bk: '', shelf: '', ed: -1, plan: [], seen: {}, sc: {}, stream: null, t: 0, on: '', wake: null };
+const S = { part: PARTS[part0[0]] ? part0[0] : 'take', ver: +part0[2] || 0, rows: [], id: '', map: null, w: '', one: '', main: true, peer: '', bk: '', shelf: '', ed: -1, plan: [], al: {}, seen: {}, sc: {}, stream: null, t: 0, on: '', wake: null };
 
 // ---- the reader of EAN-13, as in the app
 const EAN_W = ['3211', '2221', '2122', '1411', '1132', '1231', '1114', '1312', '1213', '3112'].map(s => s.split('').map(Number));
 const EAN_P = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
 const eanOk = s => /^\d{13}$/.test(s) && s.split('').reduce((t, c, i) => t + c * (i % 2 ? 3 : 1), 0) % 10 === 0;
-// the code of 1С of a label, or '' when the digits are not those of a label
-const eanC1 = s => { const m = /^20(\d{7})000\d$/.exec(s); return m && eanOk(s) ? m[1] : ''; };
+// what a label says, or '' when the digits are not those of a label: the code of 1С (20…), or — version 72, a label of ours for an item that
+// has no code there — «КВП-…» (29…). The same as in the app
+const kvpOf = n => 'КВП-' + String(+n).padStart(4, '0');
+const eanC1 = s => { const m = /^2([09])(\d{7})000\d$/.exec(s); return !m || !eanOk(s) || !+m[2] ? '' : m[1] === '0' ? m[2] : kvpOf(m[2]); };
+const lbOwn = c => /^КВП-/.test(c), lbSay = c => (lbOwn(c) ? '' : 'Код 1С ') + c, old = c => lbOwn(c) && S.ver < 72;
+const OLD = 'Це етикетка КВП, а додаток відкрито старий. Оновіть його сторінку і натисніть «Сканувати» ще раз.';
 // the 59 widths, a bar first → the digits. Spread ink or a blurred picture makes each bar wider and each space narrower by the
 // same amount (e), which the bars and spaces of the guards tell
 function eanRuns(R) {
@@ -272,7 +278,7 @@ const plNeed = () => shOn() && S.main;
 function shelfShow() { $('#shb').hidden = !shOn(); $('#shc').textContent = 'Місце' + (plNeed() ? ' *' : ''); $('#shb').classList.toggle('need', plNeed() && !S.shelf); }
 // what the plan has for a code of 1С: { q, l: its rows }, or null: nothing, or several items with this code (the app will ask which)
 function planOf(c) {
-  const l = S.plan.filter(r => r[0].indexOf(c) >= 0);
+  const l = S.plan.filter(r => r[0].indexOf(c) >= 0 || r[1] === c);
   return l.length && l.every(r => r[1] === l[0][1]) ? { q: r3(l.reduce((s, r) => s + r[3], 0)), l: l } : null;
 }
 // a new row of an item that is planned: as many as planned, but not more than there is by the books
@@ -294,10 +300,11 @@ function beep(bad) {
 }
 // a label is read or its code is typed
 function got(c) {
+  c = S.al[c] || c;
   const p = shOn() ? S.shelf : '', i = isInv() ? rowOf(c, p) : S.rows.findIndex(x => x.c === c), was = i >= 0 ? S.rows.splice(i, 1)[0] : null, x = was || { c: c, q: isInv() ? '' : 1 }, m = S.map && S.map[c];
   if (p && !was) x.p = p;
   S.rows.unshift(x); S.on = key(x); S.onc = c; S.ed = -1;
-  const name = m ? m[0] : 'Код 1С ' + c;
+  const name = m ? m[0] : lbSay(c);
   if (isInv()) say(was ? 'Уже є' + (p ? ' на «' + p + '»' : '') + ': ' + name : p ? p + ': ' + name : name + (plNeed() ? '. Вкажіть місце: угорі — для всіх наступних, «+ місце» — для цієї.' : ''));
   else if (!was) { const pl = planRow(x); if (!S.map) x.nw = 1; say(pl ? 'За планом ' + fmt(pl.q) + ' ' + (m ? m[1] : '') + ': ' + name : 'Додано: ' + name); }
   else if (x.h) say(x.pl ? 'Уже є, кількість — за планом. Ще одну — кнопкою «+».' : 'Уже є, кількість введено вручну. Ще одну — кнопкою «+».');
@@ -331,28 +338,28 @@ function planNote(x, u) {
 }
 // what of the plan is not scanned yet, by places
 function planHtml() {
-  const l = S.plan.filter(r => !r[0].some(c => S.rows.some(x => x.c === c)));
+  const l = S.plan.filter(r => !r[0].concat(r[1]).some(c => S.rows.some(x => x.c === c)));
   let g = null;
   if (isInv() || !S.plan.length) return '';
   if (!l.length) return '<div class="plh">Усе за планом зіскановано.</div>';
   return '<div class="plh">Ще за планом: ' + l.length + ' поз.</div>' + l.map(r => {
-    const c = r[0][0] || '', m = c && S.map && S.map[c], head = r[5] !== g ? '<div class="plg">' + esc(r[5] || 'Місце не вказано') + '</div>' : '';
+    const c = r[0][0] || (S.ver >= 72 ? r[1] : ''), m = c && S.map && S.map[c], head = r[5] !== g ? '<div class="plg">' + esc(r[5] || 'Місце не вказано') + '</div>' : '';
     g = r[5];
-    return head + '<div class="pl"><div><b>' + esc(r[2]) + '</b> — <b>' + fmt(r[3]) + '</b> ' + esc(r[4]) + '<div class="small muted">' + [c ? 'код 1С ' + esc(r[0].join(', ')) : '', m && m[2] !== null && m[4] !== 1 ? 'є ' + fmt(m[2]) : '', r[6] ? 'інв. ' + esc(r[6]) : '', esc(r[7])].filter(Boolean).join(' · ') + '</div>' +
-      (c ? '' : '<div class="small warn">Коду 1С у додатку ще немає: проскануйте етикетку, і після «Готово» додаток запитає, чия вона.</div>') + '</div>' + (c ? '<button data-pl="' + esc(c) + '" aria-label="Узяти без сканування">+</button>' : '') + '</div>';
+    return head + '<div class="pl"><div><b>' + esc(r[2]) + '</b> — <b>' + fmt(r[3]) + '</b> ' + esc(r[4]) + '<div class="small muted">' + [r[0].length ? 'код 1С ' + esc(r[0].join(', ')) : esc(r[1]), m && m[2] !== null && m[4] !== 1 ? 'є ' + fmt(m[2]) : '', r[6] ? 'інв. ' + esc(r[6]) : '', esc(r[7])].filter(Boolean).join(' · ') + '</div>' +
+      (r[0].length ? '' : '<div class="small warn">Коду 1С у додатку ще немає. На речі етикетка 1С — проскануйте її, і після «Готово» додаток запитає, чия вона.</div>') + '</div>' + (c ? '<button data-pl="' + esc(c) + '" aria-label="Узяти без сканування">+</button>' : '') + '</div>';
   }).join('');
 }
 function draw() {
   const html = S.rows.map((x, i) => {
     const m = S.map && S.map[x.c], u = m ? m[1] : '', q = num(x.q), kind = m ? m[4] : 0, inApp = m && m[3] !== '' && m[3] !== undefined && m[3] !== null ? m[3] : '';
-    const note = !S.map ? '' : !m ? '<div class="small warn">Такого коду в додатку немає: він запитає про нього після «Готово».</div>' :
+    const note = !S.map ? '' : !m ? '<div class="small warn">Такого коду в додатку немає' + (lbOwn(x.c) ? ': позицію видалили або етикетка не наша.' : ': він запитає про нього після «Готово».') + '</div>' :
       kind === 2 ? '<div class="small warn">Є в 1С, у нас ще немає: додаток запитає після «Готово».</div>' :
       kind === 1 ? '<div class="small warn">Цей код мають кілька позицій: додаток запитає, яка з них.</div>' :
       isInv() ? (inApp !== '' ? '<div class="small warn">Уже введено в додатку: ' + esc(inApp) + (S.ver < 42 ? ' ' + esc(u) : '') + '.' + (x.p ? '' : ' Він запитає, додати чи замінити.') + '</div>' :
         m[6] ? '<div class="small warn">Уже записано ' + esc(m[6]) + '. Перед записом додаток запитає, додати чи замінити.</div>' : '') :
       (inApp !== '' ? '<div class="small muted">У списку додатка вже ' + esc(inApp) + ' ' + esc(u) + '.</div>' : '') +
       (q + (num(inApp) || 0) > m[2] ? '<div class="small warn">За обліком лише ' + fmt(Math.max(m[2], 0)) + ' ' + esc(u) + ': додаток запитає після «Готово».</div>' : '');
-    return '<div class="row' + (key(x) === S.on ? ' on' : '') + (S.map && (!m || kind) ? ' new' : '') + '"><b>' + esc(m ? m[0] : 'Код 1С ' + x.c) + '</b><div class="small muted">' + (m ? 'код 1С ' + esc(x.c) : '') + '</div>' + books(m, u) + planNote(x, u) + note + shelves(x, i, u) +
+    return '<div class="row' + (key(x) === S.on ? ' on' : '') + (S.map && (!m || kind) ? ' new' : '') + '"><b>' + esc(m ? m[0] : lbSay(x.c)) + '</b><div class="small muted">' + (m ? (lbOwn(x.c) ? '' : 'код 1С ') + esc(x.c) : '') + '</div>' + books(m, u) + planNote(x, u) + note + shelves(x, i, u) +
       '<div class="q">' + (isInv() ? '<label for="q' + i + '">Факт</label>' : '<button data-d="-1" data-i="' + i + '"' + (q > 1 ? '' : ' disabled') + ' aria-label="Менше">−</button>') +
       '<input id="q' + i + '" data-i="' + i + '" inputmode="decimal" autocomplete="off" value="' + esc(x.q === '' ? '' : fmt(q)) + '">' +
       (isInv() ? '' : '<button data-d="1" data-i="' + i + '" aria-label="Більше">+</button>') + '<span>' + esc(u) + '</span><button class="x" data-rm="' + i + '">прибрати</button></div></div>';
@@ -398,14 +405,15 @@ function tick() {
   const v = $('#scv'), a = document.activeElement, off = !!(a && a.tagName === 'INPUT'), next = ms => { clearTimeout(S.t); S.t = setTimeout(tick, ms); };
   $('#scbox').classList.toggle('off', off);
   if (off) { hint('Пауза: торкніться тут, щоб сканувати далі'); if (S.onc) S.seen[S.onc] = Date.now(); return next(200); }
-  if (!(S.maker > Date.now() - 2500)) hint('Наведіть рамку на штрихкод етикетки 1С');
+  if (!(S.maker > Date.now() - 2500)) hint('Наведіть рамку на штрихкод етикетки складу');
   if (!v.videoWidth) return next(200);
   scanFrame(S.sc, v).then(s => { if (s && S.stream) read(s); }, () => { /* the next picture */ }).then(() => { if (S.stream) next(60); });
 }
 // the same label counts once more only after it was out of the frame for GAP
 function read(s) {
   const c = eanC1(s), now = Date.now();
-  if (!c) { S.maker = now; return hint(s.charAt(0) === '2' ? 'Штрихкод ' + s + ' — не етикетка 1С' : 'Це штрихкод виробника. Наведіть на етикетку 1С'); }
+  if (!c) { S.maker = now; return hint(s.charAt(0) === '2' ? 'Штрихкод ' + s + ' — не етикетка складу' : 'Це штрихкод виробника. Наведіть на етикетку складу'); }
+  if (old(c)) { S.maker = now; return hint(OLD); }
   const was = S.seen[c] || 0;
   S.seen[c] = now;
   if (now - was >= GAP) got(c);
@@ -424,8 +432,10 @@ window.addEventListener('message', e => {
   const m = e.data;
   if (!m || m.k !== 'kvpia' || e.source !== app() || !okOrigin(e.origin)) return;
   if (m.t === 'hi') {
-    S.peer = e.origin; S.map = m.map || {}; S.w = m.w || ''; S.one = m.one || ''; S.main = m.main !== false; S.plan = Array.isArray(m.plan) ? m.plan.filter(r => Array.isArray(r) && Array.isArray(r[0])) : [];
+    S.peer = e.origin; S.map = m.map || {}; S.w = m.w || ''; S.one = m.one || ''; S.main = m.main !== false; S.al = m.al || {}; S.plan = Array.isArray(m.plan) ? m.plan.filter(r => Array.isArray(r) && Array.isArray(r[0])) : [];
     // scanned while there was no word from the app yet
+    // two rows of one item must not become the same row: the app would take only the first; it knows the old codes itself
+    S.rows.forEach(x => { const a = S.al[x.c]; if (a && rowOf(a, x.p) < 0) x.c = a; });
     if (!isInv()) S.rows.forEach(x => { if (x.nw && !x.h && num(x.q) === 1) planRow(x); delete x.nw; });
     if (m.v) S.ver = +m.v;
     shelfShow();
@@ -490,9 +500,18 @@ function copy() {
 }
 
 // ---- events
+// what is typed by hand from a label, as in the app: 7 digits — the code of 1С, «КВП-…» — ours. Fewer digits are the code of 1С without the
+// zeros it begins with or the number of ours: those of the two that known() says there are. The list of codes it may be
+function lbTyped(v, known) {
+  const m = /^(квп|kvp)?[-–\s]*(\d{1,7})$/i.exec(v), k = m && +m[2] ? kvpOf(m[2]) : '';
+  if (!m) return [eanC1(v)].filter(Boolean);
+  return m[1] ? [k].filter(Boolean) : m[2].length === 7 ? [m[2]] : [m[2].padStart(7, '0'), k].filter(c => c && known(c));
+}
 function typed() {
-  const el = $('#code'), v = el.value.replace(/\s/g, ''), z = v.padStart(7, '0'), c = eanC1(v) || (/^\d{7}$/.test(v) ? v : /^\d{1,6}$/.test(v) && S.map && S.map[z] ? z : '');
-  if (!c) return say(!v ? 'Впишіть код 1С — 7 цифр з етикетки.' : v.length === 13 ? 'Це не штрихкод етикетки 1С.' : 'Код 1С має бути з 7 цифр, з нулями спереду (напр. 0080607).', true);
+  const el = $('#code'), v = el.value.replace(/\s/g, ''), l = lbTyped(v, c => !!(S.map && S.map[S.al[c] || c])), c = l[0];
+  if (l.length > 1) return say('Є і код 1С ' + l[0] + ', і ' + l[1] + '. Впишіть повністю той, що на етикетці.', true);
+  if (!c) return say(!v ? 'Впишіть код з етикетки: код 1С (7 цифр) або КВП.' : v.length === 13 ? 'Це не штрихкод етикетки складу.' : 'Код 1С має бути з 7 цифр, з нулями спереду (напр. 0080607), код КВП — як на етикетці.', true);
+  if (old(c)) return say(OLD, true);
   el.value = ''; el.blur(); S.seen[c] = Date.now();
   got(c);
 }
