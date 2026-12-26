@@ -111,6 +111,7 @@ footer .pri { flex:1; }
 // Version 72: the labels the app prints itself for what has no code of 1С (29…, «КВП-1766»). An older app would drop them from the list, so for
 // it they are not read. al: the code on an old label → the code of the item it was joined to.
 // Version 75: the part «info»: what a label is, shown here under the camera; see «Що це?» below.
+// Version 80: the labels of the non-current assets (28…, «ІНВ-20651»): «Що це?» tells of them, the other parts do not take them.
 // Version 50: before it closes, the page brings the tab of the app forward (see toApp). With #back it is an empty frame inside the app.
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -135,9 +136,15 @@ const eanOk = s => /^\d{13}$/.test(s) && s.split('').reduce((t, c, i) => t + c *
 // what a label says, or '' when the digits are not those of a label: the code of 1С (20…), or — version 72, a label of ours for an item that
 // has no code there — «КВП-…» (29…). The same as in the app
 const kvpOf = n => 'КВП-' + String(+n).padStart(4, '0');
-const eanC1 = s => { const m = /^2([09])(\d{7})000\d$/.exec(s); return !m || !eanOk(s) || !+m[2] ? '' : m[1] === '0' ? m[2] : kvpOf(m[2]); };
-const lbOwn = c => /^КВП-/.test(c), lbSay = c => (lbOwn(c) ? '' : 'Код 1С ') + c, old = c => lbOwn(c) && S.ver < 72;
-const OLD = 'Це етикетка КВП, а додаток відкрито старий. Оновіть його сторінку і натисніть «Сканувати» ще раз.';
+// Version 80: a label of a non-current asset (28…): «ІНВ-20651», by its «Інв. номер»
+const invOf = n => 'ІНВ-' + String(+n), lbInv = c => /^ІНВ-/.test(c), invNo = c => c.slice(4);
+const eanC1 = s => { const m = /^2([089])(\d{7})000\d$/.exec(s); return !m || !eanOk(s) || !+m[2] ? '' : m[1] === '0' ? m[2] : m[1] === '8' ? invOf(m[2]) : kvpOf(m[2]); };
+const lbOwn = c => /^КВП-/.test(c), lbSay = c => lbInv(c) ? 'Інв. № ' + invNo(c) : (lbOwn(c) ? '' : 'Код 1С ') + c;
+// why a label is not taken here, or ''
+function notHere(c) {
+  if (lbInv(c) && !isInf()) return 'Це етикетка основного засобу (інв. № ' + invNo(c) + '), а не складу. Про нього розкаже «Що це?» у додатку';
+  return (lbOwn(c) && S.ver < 72) || (lbInv(c) && S.ver < 80) ? 'Це етикетка ' + (lbInv(c) ? 'основного засобу' : 'КВП') + ', а додаток відкрито старий. Оновіть його сторінку і натисніть «' + (isInf() ? 'Що це?' : 'Сканувати') + '» ще раз.' : '';
+}
 // the 59 widths, a bar first → the digits. Spread ink or a blurred picture makes each bar wider and each space narrower by the
 // same amount (e), which the bars and spaces of the guards tell
 function eanRuns(R) {
@@ -409,15 +416,17 @@ const infMv = m => !m ? '' : '<div class="inm">' + (m.wait ? '<span class="muted
   '<table>' + m.rows.map(r => '<tr><td>' + esc(r[0]) + '</td><td><b>' + esc(r[1]) + '</b></td><td>' + esc(r[2]) + '</td></tr>').join('') + '</table>' + (m.n > m.rows.length ? '<div class="small muted">Показано останні ' + m.rows.length + ' з ' + esc(m.n) + '.</div>' : '')) + '</div>';
 function infHtml() {
   const c = S.on, i = S.inf;
-  if (!c) return '<div class="row muted">Наведіть камеру на етикетку складу або впишіть код: тут з\'явиться, що це, скільки є і де лежить.</div>';
+  if (!c) return '<div class="row muted">Наведіть камеру на етикетку складу або основного засобу чи впишіть код: тут з\'явиться, що це, скільки є і де лежить.</div>';
   if (!i) return '<div class="row"><b>' + esc(lbSay(c)) + '</b><div class="small muted">' + (app() ? 'Чекаю на дані з додатка…' : 'Немає зв\'язку з додатком. Закрийте цю вкладку й натисніть «Що це?» у додатку ще раз.') + '</div></div>';
   const its = infIts(c), o = i.one[c];
   if (!its.length && o) return '<div class="row new"><b class="inn">' + esc(o[0]) + '</b><div class="small muted">код 1С ' + esc(c) + '</div><div class="ins">В 1С на ' + esc(i.day) + ' <b>' + esc(o[1]) + '</b></div><div class="small warn">Ця річ є лише в 1С, у нашій номенклатурі її немає.</div></div>';
+  if (!its.length && lbInv(c)) return '<div class="row new">' + (i.as ? 'Інв. № ' + esc(invNo(c)) + ' немає на аркуші «Необоротні активи»: засіб ще не вписали або вже прибрали.' : 'Чекаю на список необоротних активів. Не з\'явиться — перевірте його в додатку: «Довідники» → «Необоротні активи».') + '</div>';
   if (!its.length) return '<div class="row new">' + (lbOwn(c) ? 'Позиції ' + esc(c) + ' немає: її видалили або етикетка не наша.' : 'Коду 1С ' + esc(c) + ' немає ні в нашій номенклатурі' + (i.day ? ', ні у звіті 1С на ' + esc(i.day) : ', а звіту 1С у додатку немає') + '.') + '</div>';
   return (lbOwn(c) && its[0].c !== c ? '<div class="small muted" style="margin-top:8px">' + esc(c) + ' об\'єднано з ' + esc(its[0].c) + '.</div>' : '') + (its.length > 1 ? '<div class="small muted" style="margin-top:8px">Цей код 1С мають позицій: ' + its.length + '.</div>' : '') +
     its.map(x => '<div class="row on"><b class="inn">' + esc(x.n) + '</b><div class="small muted">' + esc(x.s) + '</div>' + (x.off ? '<div class="small warn">Не використовується.</div>' : '') +
-      '<div class="ins">' + x.st.map(s => esc(s[0]) + ' <b' + (s[2] ? ' class="neg"' : '') + '>' + esc(s[1]) + '</b>').join(' · ') + '</div><dl class="inr">' + x.r.map(infRow).join('') + '</dl>' + infMv(S.mv[x.c]) +
-      (S.mv[x.c] && !S.mv[x.c].err ? '' : '<button data-mv="' + esc(x.c) + '" style="margin-top:10px">Рух</button>') + '</div>').join('');
+      (x.st.length ? '<div class="ins">' + x.st.map(s => esc(s[0]) + ' <b' + (s[2] ? ' class="neg"' : '') + '>' + esc(s[1]) + '</b>').join(' · ') + '</div>' : '') + '<dl class="inr">' + x.r.map(infRow).join('') + '</dl>' + infMv(S.mv[x.c]) +
+      // a: an asset, it has no receipts and issues of its own
+      (x.a || (S.mv[x.c] && !S.mv[x.c].err) ? '' : '<button data-mv="' + esc(x.c) + '" style="margin-top:10px">Рух</button>') + '</div>').join('');
 }
 function infMvGo(c) {
   const a = app(), m = S.mv[c] = { wait: 1 };
@@ -462,15 +471,15 @@ function tick() {
   const v = $('#scv'), a = document.activeElement, off = !!(a && a.tagName === 'INPUT'), next = ms => { clearTimeout(S.t); S.t = setTimeout(tick, ms); };
   $('#scbox').classList.toggle('off', off);
   if (off) { hint('Пауза: торкніться тут, щоб сканувати далі'); if (S.onc) S.seen[S.onc] = Date.now(); return next(200); }
-  if (!(S.maker > Date.now() - 2500)) hint('Наведіть рамку на штрихкод етикетки складу');
+  if (!(S.maker > Date.now() - 2500)) hint('Наведіть рамку на штрихкод етикетки' + (isInf() ? '' : ' складу'));
   if (!v.videoWidth) return next(200);
   scanFrame(S.sc, v).then(s => { if (s && S.stream) read(s); }, () => { /* the next picture */ }).then(() => { if (S.stream) next(60); });
 }
 // the same label counts once more only after it was out of the frame for GAP
 function read(s) {
-  const c = eanC1(s), now = Date.now();
+  const c = eanC1(s), now = Date.now(), no = c && notHere(c);
   if (!c) { S.maker = now; return hint(s.charAt(0) === '2' ? 'Штрихкод ' + s + ' — не етикетка складу' : 'Це штрихкод виробника. Наведіть на етикетку складу'); }
-  if (old(c)) { S.maker = now; return hint(OLD); }
+  if (no) { S.maker = now; return hint(no); }
   const was = S.seen[c] || 0;
   S.seen[c] = now;
   if (now - was >= GAP) got(c);
@@ -561,17 +570,17 @@ function copy() {
 
 // ---- events
 // what is typed by hand from a label, as in the app: 7 digits — the code of 1С, «КВП-…» — ours. Fewer digits are the code of 1С without the
-// zeros it begins with or the number of ours: those of the two that known() says there are. The list of codes it may be
+// zeros it begins with or the number of ours: those of the two that known() says there are. The list of codes it may be. Version 80: or an asset, «інв. 20651»
 function lbTyped(v, known) {
-  const m = /^(квп|kvp)?[-–\s]*(\d{1,7})$/i.exec(v), k = m && +m[2] ? kvpOf(m[2]) : '';
+  const m = /^(?:(квп|kvp)|(інв|inv))?[-–\s.№]*(\d{1,7})$/i.exec(v), n = m && +m[3] ? m[3] : '', k = n && kvpOf(n), a = n && invOf(n);
   if (!m) return [eanC1(v)].filter(Boolean);
-  return m[1] ? [k].filter(Boolean) : m[2].length === 7 ? [m[2]] : [m[2].padStart(7, '0'), k].filter(c => c && known(c));
+  return m[1] ? [k].filter(Boolean) : m[2] ? [a].filter(Boolean) : m[3].length === 7 ? [m[3]] : [m[3].padStart(7, '0'), k, a].filter(c => c && known(c));
 }
 function typed() {
   const el = $('#code'), v = el.value.replace(/\s/g, ''), l = lbTyped(v, c => !!(S.map && S.map[S.al[c] || c])), c = l[0];
-  if (l.length > 1) return say('Є і код 1С ' + l[0] + ', і ' + l[1] + '. Впишіть повністю той, що на етикетці.', true);
-  if (!c) return say(!v ? 'Впишіть код з етикетки: код 1С (7 цифр) або КВП.' : v.length === 13 ? 'Це не штрихкод етикетки складу.' : 'Код 1С має бути з 7 цифр, з нулями спереду (напр. 0080607), код КВП — як на етикетці.', true);
-  if (old(c)) return say(OLD, true);
+  if (l.length > 1) return say('Є і ' + l.map(x => lbSay(x).replace(/^[КІ](?=од|нв)/, y => y.toLowerCase())).join(', і ') + '. Впишіть повністю той, що на етикетці' + (l.some(lbInv) ? ' (інв. № — як «інв ' + invNo(l[l.length - 1]) + '»)' : '') + '.', true);
+  if (!c) return say(!v ? 'Впишіть код з етикетки: код 1С (7 цифр)' + (isInf() ? ', КВП або інв. №.' : ' або КВП.') : v.length === 13 ? 'Це не штрихкод нашої етикетки.' : 'Код 1С має бути з 7 цифр, з нулями спереду (напр. 0080607), код КВП' + (isInf() ? ' та інв. №' : '') + ' — як на етикетці.', true);
+  if (notHere(c)) return say(notHere(c), true);
   el.value = ''; el.blur(); S.seen[c] = Date.now();
   got(c);
 }
@@ -625,7 +634,7 @@ document.addEventListener('focusout', e => { if (e.target.dataset && e.target.da
 try { const o = JSON.parse(localStorage.getItem(LSH) || 'null'); shelfSet(o && Date.now() - o.at < 3 * 3600e3 ? o.p : ''); } catch (e) { shelfSet(''); }
 if (BACK) window.parent.postMessage({ k: 'kvpia', t: 'back' }, '*');
 else {
-  if (isInf()) { document.body.classList.add('info'); $('#ttl').textContent = PARTS.info; document.title = PARTS.info; $('#add').textContent = 'Показати'; }
+  if (isInf()) { document.body.classList.add('info'); $('#ttl').textContent = PARTS.info; document.title = PARTS.info; $('#add').textContent = 'Показати'; $('#code').placeholder = 'Код 1С, № КВП або інв. №'; }
   shelfShow(); load(); draw(); link(); hello();
   const hi = setInterval(() => { if (S.peer) return clearInterval(hi); hello(); link(); }, 800);
   cam();
